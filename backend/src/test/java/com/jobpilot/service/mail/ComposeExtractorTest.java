@@ -183,4 +183,31 @@ class ComposeExtractorTest {
         assertTrue(bare.endsWith("Thank you"), bare);
         assertFalse(bare.contains("null"), bare);
     }
+
+    // ---- the same post, pasted again ----
+
+    @Test
+    void aRepasteWithoutTheChatClockAndViewCountIsTheSamePost() {
+        String again = SCREENSHOT_POST.replace("470 14:01", "").replace("\n", " \n\n ").toUpperCase();
+        assertNotNull(ComposeExtractor.fingerprint(SCREENSHOT_POST));
+        assertEquals(ComposeExtractor.fingerprint(SCREENSHOT_POST), ComposeExtractor.fingerprint(again));
+        assertEquals(ComposeExtractor.fingerprint("Hiring a Java developer, mail jobs@acme.com — 2:05 pm"),
+                ComposeExtractor.fingerprint("Hiring a Java developer mail jobs@acme.com"));
+    }
+
+    @Test
+    void aDifferentContactIsADifferentPost() {
+        String other = SCREENSHOT_POST.replace("hr.ops@bluechipfinance.co", "careers@bluechipfinance.co");
+        assertNotEquals(ComposeExtractor.fingerprint(SCREENSHOT_POST), ComposeExtractor.fingerprint(other));
+        String otherPhone = SCREENSHOT_POST.replace("8796166228", "9876543210");
+        assertNotEquals(ComposeExtractor.fingerprint(SCREENSHOT_POST), ComposeExtractor.fingerprint(otherPhone));
+    }
+
+    @Test
+    void tooLittleTextIsNoFingerprint() {
+        assertNull(ComposeExtractor.fingerprint(null));
+        assertNull(ComposeExtractor.fingerprint(""));
+        assertNull(ComposeExtractor.fingerprint("Java dev 14:01"));
+        assertEquals(64, ComposeExtractor.fingerprint(SCREENSHOT_POST).length());
+    }
 }

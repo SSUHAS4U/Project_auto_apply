@@ -839,7 +839,9 @@ tbody tr:hover { background: var(--bg-card-hover); }
 .pf-rail { position: sticky; top: 24px; display: grid; gap: 14px; min-width: 0; }
 .pf-main { min-width: 0; display: grid; gap: 16px; }
 /* The active tab's sections stack with the same gap as the cards around them. */
-.pf-main > div:not(.pf-head) { display: grid; gap: 16px; min-width: 0; }
+/* minmax(0, 1fr), not the implicit `auto`: an auto column grows to its widest child's min-content, and
+   one unbreakable résumé name made the Résumé tab scroll 354px sideways at 360. */
+.pf-main > div:not(.pf-head) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .pf-complete { padding: 14px; display: grid; gap: 10px; }
 .pf-complete-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .pf-complete-top b { font: 650 22px var(--f-num); letter-spacing: -.04em; }
@@ -2596,3 +2598,121 @@ code { background: var(--bg-elev); border: 1px solid var(--border); border-radiu
 .cp-checks .check-row > span { min-width: 0; overflow-wrap: anywhere; }
 /* Badges sit under the name, so a narrow card never squeezes the name to a few letters. */
 .rc-tags { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: center; margin-top: 3px; }
+
+/* ============================================================================
+   COMPOSE — one column, in the order the work happens (2026-12-05)
+   post → details → email | cover letter → résumé + send → WhatsApp → templates.
+   Tokens only. Container queries: .page is the size container.
+   ========================================================================== */
+.cp { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.cp-card { padding: 18px 20px 20px; min-width: 0; }
+.cp-card-h { display: flex; align-items: center; gap: 10px; min-height: 30px; margin-bottom: 12px; }
+.cp-h { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.cp-h-acts { margin-left: auto; display: flex; gap: 6px; }
+.cp-card-h .cp-group-link { margin-left: auto; }
+
+.cp-post { width: 100%; min-height: 132px; resize: vertical; font-size: 13.5px; line-height: 1.55; }
+
+/* Earlier contact: amber when Send would repeat an email, grey when it's only the company. */
+.cp-note { margin-top: 12px; }
+.cp-note-info { background: var(--sunken); border-color: var(--line); }
+.cp-note-info > svg { color: var(--text-faint); }
+.cp-note-body { display: grid; gap: 8px; min-width: 0; }
+.cp-note-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.cp-note q { font-weight: 600; }
+
+.cp-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.cp-wide { grid-column: 1 / -1; }
+.cp-opt { font-weight: 400; font-size: 11.5px; }
+.input.is-bad { border-color: var(--red); }
+.input.is-bad:focus { box-shadow: 0 0 0 3px var(--danger-soft); }
+
+/* Email | Cover letter: underline tabs, the count beside each name. */
+.cp-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 0 -20px; padding: 0 20px; overflow-x: auto; scrollbar-width: none; }
+.cp-tabs::-webkit-scrollbar { display: none; }
+.cp-tab { display: inline-flex; align-items: center; gap: 8px; flex: none; min-height: 40px; padding: 0 12px; margin-bottom: -1px;
+  border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 13.5px; font-weight: 600;
+  color: var(--text-dim); cursor: pointer; transition: color .16s var(--ease), border-color .16s var(--ease); }
+.cp-tab:hover { color: var(--text); }
+.cp-tab.on { color: var(--ink); border-bottom-color: var(--ink); }
+.cp-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px 6px 0 0; }
+.cp-tab-n { font: 500 11.5px var(--f-num); font-variant-numeric: tabular-nums; color: var(--text-faint); }
+
+.cp-panel { padding-top: 14px; min-width: 0; }
+.cp-editor { display: block; width: 100%; min-height: 320px; resize: vertical; padding: 14px 16px;
+  font: inherit; font-size: 14px; line-height: 1.6; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: var(--radius-sm); transition: border-color .16s var(--ease), box-shadow .16s var(--ease); }
+.cp-editor:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--surface); }
+.cp-editor-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.cp-editor-note { font-size: 12px; min-width: 0; flex: 1 1 240px; }
+.cp-editor-acts { display: flex; gap: 2px; margin-left: auto; }
+
+/* Writing: a skeleton at the editor's size, so nothing jumps when the text lands. */
+.cp-skel { display: grid; gap: 10px; align-content: start; min-height: 320px; padding: 16px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); }
+.cp-skel span { display: block; height: 11px; border-radius: 5px; background: var(--sunken); animation: cpPulse 1.2s var(--ease) infinite alternate; }
+.cp-skel span[style*="width: 0"] { height: 4px; background: transparent; animation: none; }
+@keyframes cpPulse { from { opacity: 1; } to { opacity: .45; } }
+.cp-empty { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 120px; padding: 18px;
+  border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); color: var(--text-dim); font-size: 13.5px; line-height: 1.5; }
+.cp-empty > svg { flex: none; color: var(--text-faint); }
+.cp-empty > div { flex: 1 1 260px; min-width: 0; }
+
+.cp-refine { display: flex; gap: 8px; margin-top: 12px; }
+.cp-refine .input { flex: 1; min-width: 0; }
+
+.cp-suggest { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 10px; margin-bottom: 10px;
+  padding: 10px 12px; border-radius: var(--radius-sm); background: var(--success-soft); font-size: 13px; line-height: 1.5; }
+.cp-suggest > svg { color: var(--green); align-self: start; margin-top: 3px; }
+.cp-suggest > span { min-width: 0; overflow-wrap: anywhere; }
+.cp-hint { margin-top: 8px; }
+
+.cp-send { display: grid; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); min-width: 0; }
+.cp-send .seg { justify-self: start; max-width: 100%; }
+.cp-send-btn { width: 100%; justify-content: center; min-height: 44px; font-size: 14px; }
+.cp-send-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-confirm { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: var(--radius-sm);
+  background: var(--warning-soft); border: 1px solid color-mix(in srgb, var(--amber) 22%, transparent); font-size: 13px; }
+.cp-confirm > span { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.cp-confirm > span > svg { flex: none; color: var(--amber); }
+.btn-warn { background: var(--surface); border-color: color-mix(in srgb, var(--amber) 45%, transparent); color: var(--text); }
+.btn-warn:hover { background: var(--warning-soft); }
+
+/* WhatsApp and templates: folded until needed. */
+.cp-more { padding: 0; }
+.cp-sum { display: flex; align-items: center; gap: 10px; padding: 14px 20px; cursor: pointer; list-style: none; border-radius: inherit; }
+.cp-sum::-webkit-details-marker { display: none; }
+.cp-sum:hover { background: var(--surface-2); }
+.cp-sum:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cp-sum-ic { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--sunken); color: var(--text-dim); }
+.cp-sum-t { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-sum-t .faint { font-weight: 400; }
+.cp-sum > svg:last-child { flex: none; color: var(--text-faint); transform: rotate(0deg); transition: transform .16s var(--ease); }
+.cp-more[open] > .cp-sum > svg:last-child { transform: rotate(90deg); }
+.cp-more-b { padding: 4px 20px 20px; display: grid; gap: 12px; min-width: 0; }
+.cp-wa-note { margin: 0; line-height: 1.5; }
+.cp-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.cp-tpls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.cp-tpl { font-size: 12.5px; line-height: 1.55; resize: vertical; }
+.cp-reset { margin-left: auto; height: 22px; min-height: 22px; }
+
+@container (max-width: 640px) {
+  .cp-card { padding: 16px 16px 18px; }
+  .cp-tabs { margin: 0 -16px; padding: 0 16px; }
+  .cp-fields, .cp-tpls { grid-template-columns: minmax(0, 1fr); }
+  .cp-sum { padding: 14px 16px; }
+  .cp-more-b { padding: 4px 16px 18px; }
+  .cp-editor, .cp-skel { min-height: 280px; }
+  .cp-editor-acts { margin-left: 0; }
+  .cp-refine { flex-wrap: wrap; }
+  .cp-refine .btn { width: 100%; justify-content: center; }
+  .cp-suggest { grid-template-columns: auto minmax(0, 1fr); }
+  .cp-suggest > .btn { grid-column: 2; justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-tab, .cp-editor, .cp-sum > svg:last-child { transition: none; }
+  .cp-skel span { animation: none; }
+}
+/* Résumé library: the upload button and how a role is read, on one line where it fits. */
+.rl-add { align-items: center; }
+.rl-add-hint { flex: 1 1 280px; min-width: 0; line-height: 1.5; }
+.rl-add-hint b { font-weight: 600; color: var(--text-dim); overflow-wrap: anywhere; }

@@ -4,6 +4,7 @@ import { api, type ResumeDoc } from '../api/client';
 import { Icon } from './Icon';
 import { fmtDate, useToast } from '../lib/ui';
 import { isDesktopApp } from '../lib/desktop';
+import { resumeFromFilename } from '../lib/outreach';
 
 /**
  * Profile → Résumé: the ONE résumé library. Files uploaded here and résumés built in
@@ -11,14 +12,17 @@ import { isDesktopApp } from '../lib/desktop';
  * place shows in both, and Compose offers all of them when you send.
  *
  * Each résumé names the role it targets, which is how Compose suggests the right one for a
- * job. One is the default — the file the auto-apply worker and the extension attach.
+ * job. The role is read from the FILE NAME ("Suhas_FullStack_Resume.pdf" → "Full Stack"), so
+ * uploading is one step; it can be changed on the row afterwards. One is the default — the
+ * file the auto-apply worker and the extension attach.
  */
 export function ResumeLibrary({ onDefaultChange }: { onDefaultChange?: (filename: string) => void }) {
   const toast = useToast();
   const [items, setItems] = useState<ResumeDoc[] | null>(null);
   const [loadError, setLoadError] = useState('');
-  const [role, setRole] = useState('');
   const [busy, setBusy] = useState('');
+  /** The owner's name, dropped from file names ("Suhas_Frontend.pdf" → "Frontend"). */
+  const [person, setPerson] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
   const [roleDraft, setRoleDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -28,19 +32,32 @@ export function ResumeLibrary({ onDefaultChange }: { onDefaultChange?: (filename
     .then((list) => { setItems(list); setLoadError(''); })
     .catch((e) => setLoadError((e as Error).message));
   useEffect(() => { load(); }, []);
+  useEffect(() => { api.profile().then((p) => setPerson(p.fullName ?? '')).catch(() => {}); }, []);
 
-  const upload = async (file?: File) => {
+  /** Upload each chosen file, named and tagged from its file name. One failure doesn't stop the rest. */
+  const upload = async (files: File[]) => {
     if (fileRef.current) fileRef.current.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
     setBusy('upload');
-    try {
-      const d = await api.resumeUpload(file, role.trim());
-      setRole('');
-      toast(d.defaultResume ? `"${d.name}" added — it's your default résumé` : `"${d.name}" added for ${d.role}`, 'success');
-      if (d.defaultResume) onDefaultChange?.(d.filename ?? d.name);
-      await load();
-    } catch (e) { toast((e as Error).message, 'error'); }
-    finally { setBusy(''); }
+    const added: string[] = [];
+    const noRole: string[] = [];
+    for (const file of files) {
+      const { name, role } = resumeFromFilename(file.name, person);
+      try {
+        const d = await api.resumeUpload(file, role ?? '', name);
+        added.push(d.name);
+        if (!d.role) noRole.push(d.name);
+        if (d.defaultResume) onDefaultChange?.(d.filename ?? d.name);
+      } catch (e) {
+        toast(`“${file.name}” wasn't added: ${(e as Error).message}`, 'error');
+      }
+    }
+    if (added.length) {
+      toast(added.length === 1 ? `“${added[0]}” added` : `${added.length} résumés added`, 'success');
+      if (noRole.length) toast(`Couldn't tell the role from the file name of “${noRole[0]}”${noRole.length > 1 ? ` and ${noRole.length - 1} more` : ''} — set it on the row so Compose can suggest it.`, 'info');
+    }
+    await load();
+    setBusy('');
   };
 
   const saveRole = async (d: ResumeDoc) => {
@@ -96,8 +113,6 @@ export function ResumeLibrary({ onDefaultChange }: { onDefaultChange?: (filename
     }
   };
 
-  const roleMissing = !role.trim();
-
   return (
     <section className="card pf-sec">
       <div className="pf-sec-h">
@@ -109,17 +124,15 @@ export function ResumeLibrary({ onDefaultChange }: { onDefaultChange?: (filename
       </div>
       <div className="pf-sec-b rl">
         <div className="rl-add">
-          <label className="field rl-role">Role this résumé is for
-            <input className="input" value={role} onChange={(e) => setRole(e.target.value)} maxLength={120}
-              placeholder="e.g. Java Backend Developer" onKeyDown={(e) => { if (e.key === 'Enter' && !roleMissing) fileRef.current?.click(); }} />
-          </label>
-          <button className="btn" onClick={() => fileRef.current?.click()} disabled={roleMissing || busy === 'upload'}
-            title={roleMissing ? 'Name the role first — Compose uses it to suggest this résumé' : 'Choose a PDF or Word file'}>
-            {busy === 'upload' ? <span className="spinner" /> : <Icon name="plus" size={14} />} Upload résumé
+          <button className="btn" onClick={() => fileRef.current?.click()} disabled={busy === 'upload'} title="Choose one or more PDF or Word files">
+            {busy === 'upload' ? <span className="spinner" /> : <Icon name="plus" size={14} />} {busy === 'upload' ? 'Uploading…' : 'Upload résumés'}
           </button>
-          <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,application/pdf" hidden onChange={(e) => upload(e.target.files?.[0])} />
+          <span className="field-hint rl-add-hint">
+            The role is read from the file name — <b>YourName_FullStack_Resume.pdf</b> is saved as “Full Stack Resume” for Full Stack roles. PDF or Word, up to 10 MB each.
+          </span>
+          <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,application/pdf" multiple hidden
+            onChange={(e) => upload(Array.from(e.target.files ?? []))} />
         </div>
-        {roleMissing && <div className="field-hint" style={{ marginTop: 6 }}>Name the role first — Compose uses it to suggest the right résumé for each job. PDF or Word, up to 10 MB.</div>}
 
         <div className="rl-list">
           {items === null && !loadError && <div className="list-empty"><span className="spinner" /> Loading your résumés…</div>}
@@ -131,7 +144,7 @@ export function ResumeLibrary({ onDefaultChange }: { onDefaultChange?: (filename
           )}
           {items?.length === 0 && (
             <div className="list-empty">
-              <Icon name="file" size={14} /> No résumés yet. Name a role above and upload one, or build one in&nbsp;<Link to="/resumes">Documents → Resumes</Link>.
+              <Icon name="file" size={14} /> No résumés yet. Upload one above, or build one in&nbsp;<Link to="/resumes">Documents → Resumes</Link>.
             </div>
           )}
           {items?.map((d) => {

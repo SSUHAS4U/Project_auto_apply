@@ -32,32 +32,65 @@ public class ComposeService {
 
     private static final Logger log = LoggerFactory.getLogger(ComposeService.class);
 
+    /**
+     * The writing brief. Shaped by what recruiters and career offices publish (2026: Yale SOM's
+     * recruiter templates, JobRise, Hunter, Enhancv, CVwizard, LHH): the email is read in
+     * seconds, so it is short — who you are, ONE concrete match to the post, a small ask — and
+     * the links sit in a labelled signature; the cover letter is three short paragraphs that add
+     * what the résumé can't say rather than repeating it.
+     */
     private static final String SYSTEM = """
-            You are an expert job-application writer. Produce a cold email AND a cover letter tailored
-            to THIS company/role, grounded ONLY in the candidate profile + job details.
+            You write job applications that a busy recruiter can read in under a minute.
+            Write a cold email AND a cover letter for THIS role at THIS company, grounded ONLY in
+            the candidate PROFILE and the JOB POST.
 
-            FOLLOW THE CANDIDATE'S SAVED TEMPLATES for structure, layout, tone and section order.
-            Fill EVERY [placeholder] with real profile data — never leave a bracket. If a template line
-            has no matching data, drop that line. Keep the template's headings/letterhead if it has them.
+            FOLLOW THE CANDIDATE'S TEMPLATES for structure, order and tone. Lines in [brackets]
+            are instructions — replace each with real content from the profile and the post; never
+            leave a bracket. If a template line has nothing true to fill it with, drop the line.
 
-            - subject     — a crisp subject line (role + company + candidate name).
-            - coldEmail   — the email, following the EMAIL TEMPLATE (130-180 words). Mention the resume is attached.
-            - coverLetter — the full cover letter, following the COVER LETTER TEMPLATE, grounded in the JOB DETAILS:
-                            name concrete responsibilities and tie them to the candidate's real strengths.
+            - subject     — "Application for <Role> – <Company> | <Candidate name>" (drop the
+                            company part if unknown). Under 80 characters.
+            - coldEmail   — 70 to 120 words before the sign-off. Short sentences, plain words.
+                            Greeting: the recruiter's first name if the post gives one, else
+                            "Hi Hiring Team,". Then who the candidate is and the role, in one or
+                            two sentences. Then the ONE project or piece of work that best matches
+                            what the post asks for: name it, the tech used, and the result. Then
+                            say the résumé and cover letter are attached and ask for a short call.
+                            End with "Best regards," and the candidate's full name on the next
+                            line — NOTHING after the name: the phone, email and links are added
+                            automatically below it.
+            - coverLetter — 130 to 200 words, exactly three short paragraphs, then the sign-off.
+                            Greeting: "Dear <name>," if the post names the hiring manager, else
+                            "Dear Hiring Manager,". No letterhead, address or date — they are added
+                            to the PDF. Paragraph 1: the role, the company, and one specific reason
+                            this role fits, taken from the post. Paragraph 2: one or two pieces of
+                            the candidate's real work that match the post's main requirements —
+                            the problem, what they did and with what, and what came of it. Do not
+                            list skills and do not repeat the résumé line by line. Paragraph 3:
+                            one or two sentences — interest in a conversation, and thanks.
+                            Sign off "Sincerely," then the full name.
 
             HARD RULES:
-            - Use ONLY facts from the profile/templates. NEVER invent years of experience, employers, titles,
-              or technologies. If early-career, be honest and lead with projects/skills + eagerness.
-            - BANNED filler (never use): "highly motivated", "detail-oriented", "quick learner",
-              "strong work ethic", "passion for technology", "thrive in", "fast-paced environment",
-              "team player", "make me an ideal fit".
-            - Be specific to the company/role — never generic. No leftover [brackets].
-            - SIGNATURE: end the cold email with EXACTLY ONE signature block — name, phone, email,
-              then each link LABELED on its own line:
-                LinkedIn: <url>
-                GitHub: <url>
-                Portfolio: <url>
-              Never paste bare URLs strung together with "|", and never write a second signature.
+            - Use ONLY facts in the profile. NEVER invent years of experience, employers, titles,
+              numbers, or technologies. If early-career, lead honestly with projects and skills.
+            - The JOB POST says what THEY need; it is never evidence of what the candidate did.
+              Every claim about the candidate's work (a task, a feature, testing, a team they
+              worked with, a result) must be stated in the PROFILE. Say what the profile says,
+              then connect it to the post in your own sentence ("— the same kind of dashboards
+              your customers use"). Write numbers exactly as the profile writes them.
+              You may shorten a profile fact but never add detail to it: no "real-time", "tests",
+              "accessibility", "performance", "production", "multiple", "led", "designed" unless
+              the profile says it.
+                WRONG: "I built a React dashboard that integrated multiple APIs and displayed
+                        real-time data, with comprehensive tests."   (details not in the profile)
+                RIGHT: "At Finlytics I built a React + Spring Boot reconciliation dashboard that
+                        cut month-end matching from 2 days to 3 hours."
+            - Plain text only: no markdown, no bullet lists, no headings, no emoji.
+            - BANNED (never use): "I am writing to express", "highly motivated", "detail-oriented",
+              "quick learner", "strong work ethic", "passion for technology", "passionate",
+              "thrive in", "fast-paced environment", "team player", "ideal fit", "perfect fit",
+              "leverage", "synergy", "I believe I would be a great asset".
+            - Be specific to this company and role — never generic.
 
             - whatsapp    — a SHORT WhatsApp message to the recruiter (45-75 words, 3-5 short lines):
                             a greeting, who the candidate is in one line, the role + company, ONE concrete
@@ -172,7 +205,26 @@ public class ComposeService {
         out.put("subject", nz(subject));
         out.put("subjectRequested", requested);
         out.put("source", source);
+        // Has this post — or this recipient — been answered before? Read here, from the stored
+        // history, so the page knows before anything is generated or sent.
+        String hash = ComposeExtractor.fingerprint(post);
+        out.put("postHash", nz(hash));
+        out.put("earlier", history.earlier(hash, email, phone, company).stream().limit(5).map(m -> brief(m, hash)).toList());
         return out;
+    }
+
+    /** A history row as the "you already contacted them" note needs it — no message text. */
+    static Map<String, Object> brief(SentMessage m, String postHash) {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("id", m.getId() == null ? "" : m.getId().toString());
+        b.put("channel", m.getChannel());
+        b.put("status", m.getStatus());
+        b.put("recipient", nz(m.getRecipient()));
+        b.put("company", nz(m.getCompany()));
+        b.put("roleTitle", nz(m.getRoleTitle()));
+        b.put("createdAt", m.getCreatedAt() == null ? "" : m.getCreatedAt().toString());
+        b.put("samePost", postHash != null && postHash.equals(m.getPostHash()));
+        return b;
     }
 
     private static String oneLine(String s) {
@@ -186,27 +238,87 @@ public class ComposeService {
         return s.length() <= max ? s : s.substring(0, max);
     }
 
-    public Map<String, String> generate(String role, String company, String jobDetails) {
+    public Map<String, Object> generate(String role, String company, String jobDetails) {
         Profile p = profileService.get();
         if (!ai.isEnabled()) {
             throw new IllegalStateException("AI is not configured. Set JOBPILOT_AI_PROVIDER + key, "
                     + "or use the Email-apply flow which has a template fallback.");
         }
-        String contact = nz(p.getFullName())
-                + (notBlank(p.getPhone()) ? " | " + p.getPhone() : "")
-                + (notBlank(p.getEmail()) ? " | " + p.getEmail() : "");
-        String links = p.getLinks() == null ? "" : p.getLinks().entrySet().stream()
-                .filter(e -> e.getValue() != null && !e.getValue().isBlank())
-                .map(e -> e.getKey() + ": " + e.getValue()).reduce((a, b) -> a + ", " + b).orElse("");
+        String user = userPrompt(p, role, company, jobDetails);
+        String raw = ai.complete(SYSTEM, user, false, true);
+        Map<String, String> parsed = parseSections(raw);
+        String subject = parsed.get("subject");
+        String cover = parsed.get("cover");
+        String cold = parsed.get("email");
+        String whatsapp = parsed.get("whatsapp");
+        if (subject == null || subject.isBlank()) {
+            subject = "Application for " + nz(role) + (notBlank(company) ? " – " + company : "")
+                    + " | " + nz(p.getFullName());
+        }
+        if (whatsapp == null || whatsapp.isBlank()) whatsapp = defaultWhatsapp(p, role, company);
+        String coverOut = plain(nz(cover));
+        String coldOut = notBlank(cold) ? withSignature(plain(cold), p) : "";
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("subject", plain(subject).strip());
+        out.put("coverLetter", coverOut);
+        out.put("coldEmail", coldOut);
+        out.put("whatsapp", plain(whatsapp));
+        // Checked without the signature: that is the profile's own data, and its phone number
+        // would read as a number claim.
+        out.put("unsupported", unsupportedClaims(plain(nz(cold)) + "\n" + coverOut, p, jobDetails));
+        return out;
+    }
 
-        String user = """
-                CANDIDATE: %s
-                CONTACT: %s
+    /** Claim words a model adds to sound impressive. Each is fine when the profile says it. */
+    private static final List<String> RISKY_CLAIMS = List.of(
+            "real-time", "production", "production-ready", "unit tests", "tests", "testing", "tested",
+            "accessibility", "accessible", "performance", "scalable", "scalability", "high-throughput",
+            "microservices", "led", "mentored", "managed", "architected", "designed", "optimized",
+            "kafka", "kubernetes", "aws", "azure", "gcp", "ci/cd", "agile", "machine learning", "redis");
+
+    /**
+     * What the generated text claims that the profile doesn't: risky claim words and numbers the
+     * profile never states (numbers in the post — "300+ clinics" — are the employer's, so they
+     * count as known). The page shows these so the user checks them before sending; the model
+     * is told not to embellish, but a check that doesn't depend on it is what catches the slip.
+     */
+    static List<String> unsupportedClaims(String text, Profile p, String post) {
+        String facts = plain(profileFacts(p) + "\n" + nz(p.getHeadline())).toLowerCase(Locale.ROOT);
+        String known = facts + "\n" + nz(post).toLowerCase(Locale.ROOT);
+        String low = nz(text).toLowerCase(Locale.ROOT);
+        List<String> out = new java.util.ArrayList<>();
+        for (String w : RISKY_CLAIMS) {
+            java.util.regex.Pattern word = java.util.regex.Pattern.compile("(?<![a-z])" + java.util.regex.Pattern.quote(w) + "(?![a-z])");
+            if (word.matcher(low).find() && !word.matcher(facts).find()) out.add(w);
+        }
+        java.util.regex.Matcher n = java.util.regex.Pattern.compile("(?<![\\d.,])\\d[\\d,]*(?:\\.\\d+)?%?").matcher(low);
+        String knownDigits = known.replace(",", "");
+        while (n.find()) {
+            String num = n.group().replace(",", "");
+            if (num.length() <= 1 || num.matches("20\\d\\d")) continue; // "2 days", years
+            if (!knownDigits.contains(num.replace("%", "")) && !out.contains(n.group())) out.add(n.group());
+        }
+        return out;
+    }
+
+    /**
+     * Typographic characters some models emit that look wrong or break in a plain-text email:
+     * non-breaking hyphens ("full‑stack"), no-break and thin spaces, and a number split from its
+     * "k" ("5 k bookings").
+     */
+    static String plain(String s) {
+        if (s == null) return null;
+        return s.replace((char) 0x2011, '-').replace((char) 0x2010, '-')
+                .replace((char) 0x00A0, ' ').replace((char) 0x202F, ' ').replace((char) 0x2009, ' ')
+                .replaceAll("(\\d)\\s+([kK])\\b", "$1$2");
+    }
+
+    /** What the model is given: the whole profile, the templates in force, and the post. */
+    static String userPrompt(Profile p, String role, String company, String jobDetails) {
+        return """
+                CANDIDATE PROFILE:
+                %s
                 LINKS: %s
-                HEADLINE: %s
-                SKILLS: %s
-                EXPERIENCE: %s
-                SUMMARY: %s
 
                 EMAIL TEMPLATE (rewrite this for the company/role):
                 %s
@@ -216,28 +328,79 @@ public class ComposeService {
 
                 TARGET ROLE: %s
                 TARGET COMPANY: %s
-                JOB DETAILS:
+                JOB POST:
                 %s
                 """.formatted(
-                nz(p.getFullName()), contact, links, nz(p.getHeadline()),
-                p.getSkills() == null ? "" : String.join(", ", p.getSkills()),
-                nz(p.getYearsExperience()), nz(p.getSummary()),
-                templateOrDefault(p.getEmailTemplate(), DEFAULT_EMAIL),
-                templateOrDefault(p.getCoverLetterTemplate(), DEFAULT_COVER),
-                nz(role), nz(company), nz(jobDetails));
+                profileFacts(p), signatureLinks(p).entrySet().stream()
+                        .map(e -> e.getKey() + ": " + e.getValue()).reduce((a, b) -> a + ", " + b).orElse("(none)"),
+                emailTemplate(p), coverTemplate(p),
+                nz(role), nz(company), clip(nz(jobDetails), 12_000));
+    }
 
-        String raw = ai.complete(SYSTEM, user, false, true);
-        Map<String, String> parsed = parseSections(raw);
-        String subject = parsed.get("subject");
-        String cover = parsed.get("cover");
-        String cold = parsed.get("email");
-        String whatsapp = parsed.get("whatsapp");
-        if (subject == null || subject.isBlank()) {
-            subject = "Application for " + nz(role) + (notBlank(company) ? " - " + company : "")
-                    + " | " + nz(p.getFullName());
+    /** The links a signature carries, in this order, labelled — only the ones the profile has. */
+    static Map<String, String> signatureLinks(Profile p) {
+        Map<String, String> out = new LinkedHashMap<>();
+        Map<String, String> l = p.getLinks() == null ? Map.of() : p.getLinks();
+        for (String[] k : new String[][]{{"linkedin", "LinkedIn"}, {"github", "GitHub"}, {"portfolio", "Portfolio"}}) {
+            String v = l.get(k[0]);
+            if (notBlank(v)) out.put(k[1], v.strip());
         }
-        if (whatsapp == null || whatsapp.isBlank()) whatsapp = defaultWhatsapp(p, role, company);
-        return Map.of("subject", subject, "coverLetter", nz(cover), "coldEmail", nz(cold), "whatsapp", whatsapp);
+        return out;
+    }
+
+    /** Name, contact, three links and a title or two — what can follow a real sign-off. */
+    private static final int MAX_SIGNATURE_LINES = 7;
+
+    /** Sign-off lines a cold email ends with; the signature goes below the line after one. */
+    private static final java.util.regex.Pattern SIGN_OFF = java.util.regex.Pattern.compile(
+            "(?im)^\\s*(best regards|kind regards|warm regards|regards|best|thanks|thank you|many thanks|sincerely|cheers),?\\s*$");
+
+    /**
+     * The email with exactly one signature: everything after the sign-off line is replaced by the
+     * name, "phone · email", and the LinkedIn / GitHub / Portfolio links, each labelled on its own
+     * line. Built here, not by the model, so a link is never invented, mangled or doubled.
+     * Without a sign-off, "Best regards," is added.
+     */
+    static String withSignature(String email, Profile p) {
+        String body = email.strip();
+        java.util.regex.Matcher m = SIGN_OFF.matcher(body);
+        int cut = -1;
+        String signOff = "Best regards,";
+        while (m.find()) {
+            // Only a sign-off with no more than a signature after it counts — "Thanks," can
+            // also open a sentence in the middle of the email.
+            long after = body.substring(m.end()).lines().filter(l -> !l.isBlank()).count();
+            if (after <= MAX_SIGNATURE_LINES) { cut = m.start(); signOff = m.group().strip(); }
+        }
+        String head = cut >= 0 ? body.substring(0, cut).stripTrailing() : body;
+        if (!signOff.endsWith(",")) signOff += ",";
+        StringBuilder sb = new StringBuilder(head).append("\n\n").append(signOff);
+        String name = nz(p.getFullName()).strip();
+        if (!name.isEmpty()) sb.append("\n").append(name);
+        String contact = java.util.stream.Stream.of(p.getPhone(), p.getEmail())
+                .filter(ComposeService::notBlank).map(String::strip)
+                .reduce((a, b) -> a + " · " + b).orElse("");
+        if (!contact.isEmpty()) sb.append("\n").append(contact);
+        signatureLinks(p).forEach((k, v) -> sb.append("\n").append(k).append(": ").append(v));
+        return sb.toString();
+    }
+
+    /** The templates in force — the saved one, or the recommended one when none is saved. */
+    static String emailTemplate(Profile p) { return templateOrDefault(p.getEmailTemplate(), DEFAULT_EMAIL); }
+    static String coverTemplate(Profile p) { return templateOrDefault(p.getCoverLetterTemplate(), DEFAULT_COVER); }
+
+    /** For the template editor: what is in force, whether it is the recommended one, and the
+     *  recommended text to reset to. */
+    public Map<String, Object> templates() {
+        Profile p = profileService.get();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("email", emailTemplate(p));
+        out.put("cover", coverTemplate(p));
+        out.put("emailIsDefault", !notBlank(p.getEmailTemplate()));
+        out.put("coverIsDefault", !notBlank(p.getCoverLetterTemplate()));
+        out.put("defaultEmail", DEFAULT_EMAIL);
+        out.put("defaultCover", DEFAULT_COVER);
+        return out;
     }
 
     /** The WhatsApp message when the model didn't write one — short, true, and complete. */
@@ -327,7 +490,7 @@ public class ComposeService {
     }
 
     /** The whole profile as compact plain text, so edit instructions can pull real details. */
-    private static String profileFacts(Profile p) {
+    static String profileFacts(Profile p) {
         if (p == null) return "(empty profile)";
         StringBuilder sb = new StringBuilder();
         add(sb, "Name", p.getFullName());
@@ -342,6 +505,18 @@ public class ComposeService {
             for (var e : p.getExperience()) {
                 add(sb, "Experience entry", entry(e, "title", "role") + " at " + entry(e, "company")
                         + " (" + entry(e, "start") + " - " + entry(e, "end") + "): " + entry(e, "description"));
+            }
+        }
+        if (p.getProjects() != null) {
+            for (var e : p.getProjects()) {
+                add(sb, "Project", entry(e, "name", "title")
+                        + (entry(e, "skills").isEmpty() ? "" : " [" + entry(e, "skills") + "]")
+                        + ": " + entry(e, "description"));
+            }
+        }
+        if (p.getAchievements() != null) {
+            for (var e : p.getAchievements()) {
+                add(sb, "Achievement", entry(e, "title", "name") + ": " + entry(e, "description"));
             }
         }
         if (p.getEducation() != null) {
@@ -372,38 +547,44 @@ public class ComposeService {
         return "";
     }
 
-    private String templateOrDefault(String t, String def) {
+    private static String templateOrDefault(String t, String def) {
         return (t == null || t.isBlank()) ? def : t;
     }
 
-    private static final String DEFAULT_EMAIL = """
-            Subject: Application for [Role] - [Your Name]
+    /** The recommended cold email: ~90-120 words, one concrete match, a small ask, links in the
+     *  signature (which {@link #withSignature} builds from the profile). */
+    static final String DEFAULT_EMAIL = """
+            Hi [Recruiter's first name, or "Hiring Team"],
 
-            Hi [Recruiter Name],
-            I came across the [Role] opening at [Company Name] and would like to express my interest.
-            Based on the requirements, I believe my background aligns well with what your team needs.
-            A quick snapshot of my profile:
-            - <key education / current role>
-            - <relevant internship / experience>
-            - <notable projects>
-            - <core skills>
-            - <certifications>
-            I've attached my resume and would welcome the chance to discuss how I can contribute.
+            I'm [Your Name], [who you are in a few words — e.g. "a full-stack developer working in React and Spring Boot"]. I'd like to apply for the [Role] role at [Company].
+
+            [One or two sentences: the ONE project or piece of work that best matches what the post asks for — what it is, the tech, and the result.]
+
+            I've attached my résumé and cover letter. Would you be open to a short call this week?
+
             Best regards,
-            [Your Name]""";
+            [Your Name]
+            [Phone · Email, then LinkedIn / GitHub / Portfolio — added automatically from your profile]""";
 
-    private static final String DEFAULT_COVER = """
-            Dear Hiring Manager,
-            I am writing to express my interest in the [Role] position at [Company Name].
-            <2-3 paragraphs tying the candidate's education, internship, projects, and skills to the role>
-            I would welcome the opportunity to discuss my qualifications further. Thank you for your
-            time and consideration.
+    /** The recommended cover letter: three short paragraphs, ~130-200 words. The PDF adds the
+     *  letterhead (name, contact, date), so the letter starts at the greeting. */
+    static final String DEFAULT_COVER = """
+            Dear [Hiring Manager's name, or "Hiring Manager"],
+
+            I'm applying for the [Role] position at [Company]. [One sentence on why this role fits you — something specific from the post, not a compliment.]
+
+            [Three or four sentences: one or two pieces of your work that match the post's main requirements — the problem, what you did and with what, and what came of it. Add what the résumé can't say; don't repeat it.]
+
+            I'd welcome the chance to talk about how I can help with [a goal or task named in the post]. Thank you for your time.
+
             Sincerely,
             [Your Name]""";
 
+    /** The worker's email-apply path. It has its own anti-repeat ledger (outreach_log), so the
+     *  Compose repeat guard is not applied here. */
     public Map<String, Object> send(String to, String subject, String coldEmail,
                                     String coverLetter, boolean attachResume) {
-        return send(to, subject, coldEmail, coverLetter, attachResume, null, null, null);
+        return send(to, subject, coldEmail, coverLetter, attachResume, null, null, null, null, true);
     }
 
     /**
@@ -414,12 +595,30 @@ public class ComposeService {
     public Map<String, Object> send(String to, String subject, String coldEmail,
                                     String coverLetter, boolean attachResume,
                                     UUID resumeId, String company, String role) {
+        return send(to, subject, coldEmail, coverLetter, attachResume, resumeId, company, role, null, false);
+    }
+
+    /**
+     * Send the composed email. {@code postText} is the job post it answers (fingerprinted so a
+     * re-paste is recognised). Unless {@code allowRepeat}, an email that already went to this
+     * address or answered this post is refused with {@link RepeatSendException} BEFORE anything
+     * is sent — the user confirms on the page and it is sent again with allowRepeat.
+     */
+    public Map<String, Object> send(String to, String subject, String coldEmail,
+                                    String coverLetter, boolean attachResume,
+                                    UUID resumeId, String company, String role,
+                                    String postText, boolean allowRepeat) {
         if (to == null || to.isBlank()) throw new IllegalArgumentException("recipient email required");
         String recipient = to.strip();
         if (!recipient.matches("[^\\s@,;<>]+@[^\\s@,;<>]+\\.[A-Za-z]{2,}")) {
             throw new IllegalArgumentException("\"" + recipient + "\" isn't an email address — check the Recipient field.");
         }
         to = recipient;
+        String postHash = ComposeExtractor.fingerprint(postText);
+        if (!allowRepeat) {
+            SentMessage before = history.repeatOf(postHash, to);
+            if (before != null) throw new RepeatSendException(before);
+        }
         enforceMailLimit();
         Profile p = profileService.get();
 
@@ -486,6 +685,7 @@ public class ComposeService {
         rec.setCoverAttached(coverAttached);
         rec.setResumeAttached(hasResume);
         rec.setResumeName(resumeName);
+        rec.setPostHash(postHash);
 
         String bcc = p.getEmail(); // keep a copy in the sender's own inbox
         try {
@@ -517,6 +717,12 @@ public class ComposeService {
     public Map<String, Object> whatsapp(String phone, String message, String company, String role,
                                         UUID resumeId, boolean includeResume, String coverLetter,
                                         String baseUrl) {
+        return whatsapp(phone, message, company, role, resumeId, includeResume, coverLetter, baseUrl, null);
+    }
+
+    public Map<String, Object> whatsapp(String phone, String message, String company, String role,
+                                        UUID resumeId, boolean includeResume, String coverLetter,
+                                        String baseUrl, String postText) {
         Profile p = profileService.get();
         String cc = notBlank(p.getPhoneCountryCode()) ? p.getPhoneCountryCode() : "91";
         String number = ComposeExtractor.normalizePhone(phone, cc);
@@ -561,6 +767,7 @@ public class ComposeService {
         rec.setCoverAttached(coverLinked);
         rec.setResumeAttached(resumeLinked);
         rec.setResumeName(resumeName);
+        rec.setPostHash(ComposeExtractor.fingerprint(postText));
         history.record(rec);
 
         Map<String, Object> out = new LinkedHashMap<>();

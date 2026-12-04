@@ -11,6 +11,10 @@ const LONG_LOC = 'Hinjawadi Phase 2, Pimpri-Chinchwad, Pune, Maharashtra, India'
 
 const page0 = { items: [], page: 0, size: 20, total: 0, totalPages: 0 };
 
+/** Short stand-ins for ComposeService.DEFAULT_EMAIL / DEFAULT_COVER — the shape, not the text. */
+const TPL_EMAIL = ['Hi [Recruiter first name, or "Hiring Team"],', '', 'I am [Your Name] …'].join(String.fromCharCode(10));
+const TPL_COVER = ['Dear [Hiring Manager],', '', 'I am applying for the [Role] position …'].join(String.fromCharCode(10));
+
 /** The empty state — one of the states every screen must render correctly. */
 export const EMPTY = {
   '/api/auth/me': { id: 'u1', email: 'dev@example.com', fullName: 'S Suhas', role: 'ADMIN', isAdmin: true },
@@ -53,6 +57,11 @@ export const EMPTY = {
   '/api/saved-jobs': [],
   '/api/resumes': [],
   '/api/history': [],
+  // Nothing saved: the recommended templates are in force.
+  '/api/compose/templates': {
+    email: TPL_EMAIL, cover: TPL_COVER, emailIsDefault: true, coverIsDefault: true,
+    defaultEmail: TPL_EMAIL, defaultCover: TPL_COVER,
+  },
   '/api/documents': [],
   '/api/jobs': page0,
   '/api/applications': [],
@@ -165,6 +174,12 @@ export const POPULATED = {
   '/api/resumes/r0/pdf': 'pdf',
   '/api/resumes/r1/pdf': 'pdf',
   '/api/resumes/r3/pdf': 'docx',
+  // The user's own templates, with an unbreakable line, beside the recommended ones.
+  '/api/compose/templates': {
+    email: ['Hi,', 'https://' + NOBREAK.toLowerCase().repeat(3) + '.com', 'Long line of my own template. '.repeat(40)].join(String.fromCharCode(10)),
+    cover: 'Dear team, ' + 'x'.repeat(2000), emailIsDefault: false, coverIsDefault: false,
+    defaultEmail: TPL_EMAIL, defaultCover: TPL_COVER,
+  },
   // History at the extremes: both channels, all three statuses, a failure with a long error,
   // the longest company/role/subject, a free-mail recipient (no logo by domain), no company.
   '/api/history': [

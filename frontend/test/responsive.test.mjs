@@ -390,7 +390,8 @@ describe('interactive states at 360', () => {
         }
 
         const tabs = page.locator('.tab, .pf-nav-item');
-        const n = Math.min(await tabs.count(), 6);
+        // Every tab, not the first few: Profile's fifth (Résumé) scrolled 354px sideways unseen.
+        const n = Math.min(await tabs.count(), 12);
         for (let i = 0; i < n; i++) {
           const tab = tabs.nth(i);
           if (!(await tab.isVisible().catch(() => false))) continue;
@@ -407,44 +408,204 @@ describe('interactive states at 360', () => {
   }
 });
 
-// Compose with a résumé CHOSEN. The page-wide sweeps above never pick one, and a chosen
-// résumé's name is what appears in "Link my résumé — “…”" in the WhatsApp step: an
-// unbreakable 50-character filename there pushed the page 71px sideways at 360. Pick one two
-// ways — by typing a role that matches, and by clicking a card — in both themes.
-describe('compose with a résumé chosen', () => {
-  for (const theme of ['light', 'dark']) {
-    test(`${theme}: résumé cards and the WhatsApp step fit at 360`, async (t) => {
-      if (unavailable) return t.skip(unavailable);
-      const ctx = await browser.newContext({ viewport: { width: 360, height: 740 } });
-      await ctx.addInitScript((th) => {
-        localStorage.setItem('jobpilot_jwt', 'test.jwt.token');
-        localStorage.setItem('jobpilot_theme', th);
-      }, theme);
-      await ctx.route(`${API}/**`, (r) => {
-        const p = r.request().url().replace(API, '').split('?')[0];
-        return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(POPULATED[p] ?? {}) });
-      });
-      const page = await ctx.newPage();
-      const problems = [];
-      page.on('pageerror', (e) => problems.push('JS error — ' + String(e.message).slice(0, 120)));
-      try {
-        await page.goto(BASE + '/compose', { waitUntil: 'networkidle', timeout: 25000 });
-        await page.getByPlaceholder('Backend Engineer').fill('Java Developer');
-        await page.waitForTimeout(250);
-        const picked = await page.locator('.rc-opt[aria-checked="true"] .rc-t').textContent();
-        assert.match(picked ?? '', /Java/, 'typing a matching role should pre-select the Java résumé');
-        let m = await page.evaluate(MEASURE_FN);
-        if (m.pageOverflow > 1) problems.push(`suggested: page scrolls ${m.pageOverflow}px sideways`);
-        for (const e of m.escaping) problems.push(`suggested: ${e}`);
+// Compose, end to end in a real browser: paste a post and everything after it happens on its
+// own. Pinned here because each step was a bug or a request:
+//   - fields and text arrive with NO button press (the owner asked for it);
+//   - the résumé is SUGGESTED, never pre-chosen — the owner picks;
+//   - the server refusing a repeat (409 REPEAT_SEND) turns Send into an explicit confirm — the
+//     owner cleared the page, pasted the same post, and the email went out twice;
+//   - a post already answered writes nothing until asked;
+//   - an unbreakable 50-character résumé name once pushed the page 71px sideways at 360.
+const NOBREAK_LINK = 'reallylongunbreakableprofilehandlewithnospacesatall';
+const POST = `We're hiring: Frontend Developer (React/TypeScript) at Brightline Labs, Bengaluru.
+You'll build the analytics dashboards our retail customers open every morning.
+Must have: React, TypeScript, REST APIs. 0-2 years.
+Send your CV to Priya at careers@brightline.io`;
+const READ = {
+  role: 'Frontend Developer', company: 'Brightline Labs', email: 'careers@brightline.io', emails: ['careers@brightline.io'],
+  phone: '', phones: [], subject: '', subjectRequested: false, source: 'ai', postHash: 'a'.repeat(64), earlier: [],
+};
+const WRITTEN = {
+  subject: 'Application for Frontend Developer – Brightline Labs | S Suhas',
+  coldEmail: "Hi Priya,\n\nI'm S Suhas, a full-stack developer. I'd like to apply for the Frontend Developer role at Brightline Labs.\n\nAt Finlytics I built a React dashboard with real-time data that cut matching from 2 days to 3 hours.\n\nI've attached my résumé and cover letter. Would you be open to a short call this week?\n\nBest regards,\nS Suhas\n+91 98765 43210 · dev@example.com\nLinkedIn: https://linkedin.com/in/" + NOBREAK_LINK,
+  coverLetter: 'Dear Priya,\n\n' + 'Para one. '.repeat(12) + '\n\n' + 'Para two. '.repeat(20) + '\n\nThank you.\n\nSincerely,\nS Suhas',
+  whatsapp: 'Hi Priya,\nS Suhas here.',
+  unsupported: ['real-time'],
+};
 
-        await page.locator('.rc-opt').nth(1).click(); // the no-space company-name résumé
-        m = await page.evaluate(MEASURE_FN);
-        if (m.pageOverflow > 1) problems.push(`clicked: page scrolls ${m.pageOverflow}px sideways`);
-        for (const e of m.escaping) problems.push(`clicked: ${e}`);
-      } finally {
-        await ctx.close();
-      }
-      assert.deepEqual(problems, []);
-    });
+async function composeContext(theme, w, h, handlers) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h } });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+  await ctx.addInitScript((th) => {
+    localStorage.setItem('jobpilot_jwt', 'test.jwt.token');
+    localStorage.setItem('jobpilot_theme', th);
+  }, theme);
+  const calls = [];
+  await ctx.route(`${API}/**`, (r) => {
+    const p = r.request().url().replace(API, '').split('?')[0];
+    const body = r.request().postData();
+    calls.push({ path: p, body: body ? (() => { try { return JSON.parse(body); } catch { return body; } })() : null });
+    if (handlers[p]) return handlers[p](r, calls);
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(POPULATED[p] ?? {}) });
+  });
+  return { ctx, calls };
+}
+const json = (r, status, obj) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(obj) });
+
+async function pastePost(page, text) {
+  await page.evaluate((t) => navigator.clipboard.writeText(t), text);
+  await page.locator('.cp-post').click();
+  await page.keyboard.press('Control+V');
+}
+
+describe('compose: paste → read → write → suggest → send', () => {
+  for (const theme of ['light', 'dark']) {
+    for (const [w, h] of [[360, 740], [1280, 800]]) {
+      test(`${theme} ${w}: the whole flow, the repeat confirm, and no sideways scroll`, async (t) => {
+        if (unavailable) return t.skip(unavailable);
+        let sends = 0;
+        const { ctx, calls } = await composeContext(theme, w, h, {
+          '/api/compose/extract': (r) => json(r, 200, READ),
+          '/api/compose/generate': (r) => json(r, 200, WRITTEN),
+          '/api/compose/send': (r) => (++sends === 1
+            ? json(r, 409, { code: 'REPEAT_SEND', message: 'You already emailed careers@brightline.io', recipient: 'careers@brightline.io', company: 'Brightline Labs', sentAt: new Date(Date.now() - 2 * 864e5).toISOString() })
+            : json(r, 200, { sentTo: 'careers@brightline.io', subject: WRITTEN.subject, resumeAttached: true, coverLetterAttached: true, resumeName: 'Java' })),
+        });
+        const page = await ctx.newPage();
+        const problems = [];
+        const measureAt = async (label) => {
+          const m = await page.evaluate(MEASURE_FN);
+          if (m.pageOverflow > 1) problems.push(`${label}: page scrolls ${m.pageOverflow}px sideways`);
+          for (const e of m.escaping) problems.push(`${label}: ${e}`);
+        };
+        page.on('pageerror', (e) => problems.push('JS error — ' + String(e.message).slice(0, 160)));
+        try {
+          await page.goto(BASE + '/compose', { waitUntil: 'networkidle', timeout: 25000 });
+          await measureAt('empty');
+          assert.equal(await page.locator('.cp-empty').count(), 1, 'the editor says why it is empty');
+
+          await pastePost(page, POST);
+          // Read and written with no button press.
+          await page.locator('.cp-editor').waitFor({ timeout: 8000 });
+          assert.equal(await page.getByPlaceholder('Frontend Developer').inputValue(), 'Frontend Developer');
+          assert.equal(await page.getByPlaceholder('recruiter@company.com').inputValue(), 'careers@brightline.io');
+          assert.equal(await page.getByPlaceholder('Application for …').inputValue(), WRITTEN.subject);
+          assert.ok(calls.some((c) => c.path === '/api/compose/generate' && c.body.jobDetails.includes('Brightline')), 'generated from the post');
+          assert.match(await page.locator('.cp-tab').first().innerText(), /\d+ words/);
+          assert.match(await page.locator('.cp-card .cp-note-warn').innerText(), /real-time/, 'a claim not in the profile is flagged');
+          await measureAt('written');
+
+          await page.locator('.cp-tab').nth(1).click();
+          assert.match(await page.locator('.cp-editor').inputValue(), /^Dear Priya/);
+          await measureAt('cover tab');
+
+          // Suggested, not chosen.
+          assert.equal(await page.locator('.rc-opt[aria-checked="true"]').count(), 0, 'no résumé is pre-chosen');
+          assert.equal(await page.locator('.cp-send-btn').isDisabled(), true);
+          assert.match(await page.locator('.cp-send-btn').innerText(), /Choose a résumé/);
+          assert.equal(await page.locator('.cp-suggest').count(), 1, 'a suggestion with its reason');
+          await page.locator('.cp-suggest button').click();
+          assert.equal(await page.locator('.rc-opt[aria-checked="true"]').count(), 1);
+          // The no-space résumé name in the WhatsApp step must wrap, not push the page.
+          await page.locator('.rc-opt').nth(1).click();
+          await page.locator('.cp-more .cp-sum').first().click();
+          await measureAt('résumé chosen + WhatsApp open');
+          await page.locator('.cp-more .cp-sum').nth(1).click();
+          await page.locator('.cp-tpl').first().waitFor({ timeout: 5000 });
+          assert.match(await page.locator('.cp-tpls').innerText(), /Yours/, 'a saved template is marked as the user’s own');
+          await measureAt('templates open (longest template text)');
+
+          // Send → the server says it was already sent → confirm → sent again.
+          await page.locator('.cp-send-btn').click();
+          await page.locator('.cp-confirm').waitFor({ timeout: 5000 });
+          await measureAt('repeat confirm');
+          assert.equal(sends, 1);
+          await page.locator('.cp-confirm .btn-warn').click();
+          await page.locator('.cp-send-btn').click();
+          await page.waitForTimeout(300);
+          const sent = calls.filter((c) => c.path === '/api/compose/send');
+          assert.equal(sent.length, 2);
+          assert.equal(sent[0].body.allowRepeat, false, 'first attempt does not override the guard');
+          assert.equal(sent[1].body.allowRepeat, true, 'the confirmed attempt does');
+          assert.ok(sent[1].body.postText.includes('careers@brightline.io'), 'the post goes with the send, for its fingerprint');
+          assert.ok(await page.locator('.cp-confirm').isVisible(), 'after sending, another Send asks again');
+
+          // Clear wipes the job — nothing of it is left to send by mistake.
+          await page.getByRole('button', { name: 'Clear' }).click();
+          assert.equal(await page.getByPlaceholder('recruiter@company.com').inputValue(), '');
+          assert.equal(await page.locator('.cp-editor').count(), 0);
+          await measureAt('cleared');
+        } finally {
+          await ctx.close();
+        }
+        assert.deepEqual(problems, []);
+      }, { timeout: 90000 });
+    }
   }
+
+  test('a post already answered: warned, nothing written until asked', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const answered = { ...READ, earlier: [{ id: 'h9', channel: 'EMAIL', status: 'SENT', recipient: 'careers@brightline.io',
+      company: 'Brightline Labs', roleTitle: 'Frontend Developer', createdAt: new Date(Date.now() - 864e5).toISOString(), samePost: true }] };
+    const { ctx, calls } = await composeContext('light', 360, 740, {
+      '/api/compose/extract': (r) => json(r, 200, answered),
+      '/api/compose/generate': (r) => json(r, 200, WRITTEN),
+    });
+    const page = await ctx.newPage();
+    try {
+      await page.goto(BASE + '/compose', { waitUntil: 'networkidle', timeout: 25000 });
+      await pastePost(page, POST);
+      await page.locator('.cp-note-warn').first().waitFor({ timeout: 8000 });
+      assert.match(await page.locator('.cp-note-warn').first().innerText(), /already answered this post/);
+      await page.waitForTimeout(400);
+      assert.equal(calls.filter((c) => c.path === '/api/compose/generate').length, 0, 'no AI call for a repeat');
+      await page.getByRole('button', { name: 'Write it anyway' }).click();
+      await page.locator('.cp-editor').waitFor({ timeout: 5000 });
+      assert.equal(calls.filter((c) => c.path === '/api/compose/generate').length, 1);
+      // Sending is a confirm, not a click.
+      await page.locator('.rc-opt').first().click();
+      assert.equal(await page.locator('.cp-send-btn').count(), 0);
+      assert.equal(await page.locator('.cp-confirm').count(), 1);
+    } finally {
+      await ctx.close();
+    }
+  }, { timeout: 60000 });
+});
+
+describe('résumé library: the role comes from the file name', () => {
+  test('uploading "Suhas_FullStack_Resume.pdf" sends name "Full Stack Resume", role "Full Stack"', async (t) => {
+    if (unavailable) return t.skip(unavailable);
+    const uploads = [];
+    const { ctx } = await composeContext('dark', 360, 740, {
+      '/api/resumes/upload': async (r) => {
+        uploads.push(r.request().postDataBuffer()?.toString('latin1') ?? '');
+        return json(r, 200, { id: 'n1', name: 'Full Stack Resume', role: 'Full Stack', hasPdf: true, latex: '', base: false });
+      },
+    });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    try {
+      await page.goto(BASE + '/profile', { waitUntil: 'networkidle', timeout: 25000 });
+      await page.getByRole('tab', { name: /Résumé/ }).click();
+      const input = page.locator('.rl-add input[type="file"]');
+      assert.equal(await input.getAttribute('multiple'), '', 'several files at once');
+      assert.equal(await page.locator('.rl-add .btn').isDisabled(), false, 'no role to type first');
+      await input.setInputFiles([
+        { name: 'Suhas_FullStack_Resume.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 x') },
+        { name: 'Suhas_Resume.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 y') },
+      ]);
+      await page.waitForTimeout(800);
+      assert.equal(uploads.length, 2);
+      assert.match(uploads[0], /name="role"\r\n\r\nFull Stack\r\n/);
+      assert.match(uploads[0], /name="name"\r\n\r\nFull Stack Resume\r\n/);
+      assert.doesNotMatch(uploads[1], /name="role"/, 'no role guessed when the file name has none');
+      assert.match(uploads[1], /name="name"\r\n\r\nSuhas Resume\r\n/);
+      const m = await page.evaluate(MEASURE_FN);
+      assert.ok(m.pageOverflow <= 1, `page scrolls ${m.pageOverflow}px sideways: ${m.escaping.join(" | ")}`);
+    } finally {
+      await ctx.close();
+    }
+    assert.deepEqual(errors, []);
+  }, { timeout: 60000 });
 });

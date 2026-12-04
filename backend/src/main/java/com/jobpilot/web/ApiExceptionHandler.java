@@ -23,6 +23,20 @@ public class ApiExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
+    /** A repeat of an email already sent — the page asks before sending it again. */
+    @ExceptionHandler(com.jobpilot.service.mail.RepeatSendException.class)
+    public ResponseEntity<Map<String, Object>> repeat(com.jobpilot.service.mail.RepeatSendException ex) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("error", HttpStatus.CONFLICT.getReasonPhrase());
+        body.put("code", com.jobpilot.service.mail.RepeatSendException.CODE);
+        body.put("message", ex.getMessage());
+        body.put("recipient", ex.recipient());
+        body.put("company", ex.company() == null ? "" : ex.company());
+        body.put("sentAt", ex.sentAt() == null ? "" : ex.sentAt().toString());
+        body.put("time", Instant.now().toString());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String, Object>> conflict(IllegalStateException ex) {
         return build(HttpStatus.CONFLICT, ex.getMessage());

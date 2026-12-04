@@ -68,7 +68,7 @@ export function ResumeChooser({ resumes, profileFile, value, suggestedId, onChan
               <span className="rc-m" title={o.meta}>{o.meta}</span>
               {(o.suggested || o.isDefault) && (
                 <span className="rc-tags">
-                  {o.suggested && <span className="chip chip-ok">Matches role</span>}
+                  {o.suggested && <span className="chip chip-ok"><Icon name="star" size={10} /> Suggested</span>}
                   {o.isDefault && <span className="chip chip-neutral">Default</span>}
                 </span>
               )}

@@ -2,7 +2,7 @@
 // field, and when to warn "you already wrote to them". Imported directly (Node strips the types).
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { suggestResume, resumeLabel, mergeDetected, previousContacts, ago } from '../src/lib/outreach.ts';
+import { suggestResume, suggestResumeFor, resumeFromFilename, resumeLabel, mergeDetected, previousContacts, ago } from '../src/lib/outreach.ts';
 
 const R = (id, name, role, hasPdf = true, defaultResume = false) => ({ id, name, role, hasPdf, defaultResume });
 
@@ -97,5 +97,69 @@ describe('ago', () => {
     assert.equal(ago('2026-11-19T12:00:00Z', now), '4 days ago');
     assert.match(ago('2026-10-01T12:00:00Z', now), /1|Oct/);
     assert.equal(ago('not a date', now), '');
+  });
+});
+
+describe('suggestResumeFor — reads the post, not only the title', () => {
+  const lib = [
+    R('fe', 'Frontend Resume', 'Frontend'),
+    R('be', 'Java Backend Resume', 'Java Backend', true, true),
+    R('fs', 'Full Stack Resume', 'Full Stack'),
+    R('da', 'Data Analyst Resume', 'Data Analyst'),
+  ];
+  test('a generic title is decided by what the post asks for', () => {
+    const s = suggestResumeFor(lib, 'Software Engineer', 'You will build UIs in React and TypeScript with Tailwind.');
+    assert.equal(s.resume.id, 'fe');
+    assert.match(s.reason, /React, TypeScript, Tailwind|react, typescript, tailwind/i);
+  });
+  test('a family word in the title wins, with a reason that says so', () => {
+    const s = suggestResumeFor(lib, 'Backend Developer', 'Node, Postgres');
+    assert.equal(s.resume.id, 'be');
+    assert.match(s.reason, /backend résumé/);
+  });
+  test('"Java" does not match a JavaScript post', () => {
+    const s = suggestResumeFor(lib, 'Developer', 'Strong JavaScript and CSS; Angular a plus.');
+    assert.equal(s.resume.id, 'fe');
+  });
+  test('a full-stack résumé is the next best for a frontend job', () => {
+    const noFe = lib.filter((r) => r.id !== 'fe');
+    assert.equal(suggestResumeFor(noFe, 'Frontend Developer', 'React').resume.id, 'fs');
+  });
+  test('nothing related → null; an empty library or title and post → null', () => {
+    assert.equal(suggestResumeFor(lib, 'Chartered Accountant', 'GST filing, audits, Tally'), null);
+    assert.equal(suggestResumeFor([], 'Frontend Developer', 'React'), null);
+    assert.equal(suggestResumeFor(lib, '', ''), null);
+  });
+  test('the single résumé in a library is suggested when it fits', () => {
+    assert.equal(suggestResumeFor([R('only', 'Data Analyst Resume', 'Data Analyst')], 'Business Analyst', 'SQL, Power BI').resume.id, 'only');
+  });
+  test('uncompiled résumés are skipped even when they fit best', () => {
+    assert.equal(suggestResumeFor([R('x', 'Frontend', 'Frontend', false), ...lib.slice(1)], 'Frontend Developer', 'React').resume.id, 'fs');
+  });
+});
+
+describe('resumeFromFilename', () => {
+  test('the owner\'s example: the person\'s name and "resume" are dropped', () => {
+    assert.deepEqual(resumeFromFilename('Suhas_full stack resume.pdf', 'Suhas'), { name: 'Full Stack Resume', role: 'Full Stack' });
+    assert.deepEqual(resumeFromFilename('Suhas_Frontend_Resume.pdf', 'S Suhas'), { name: 'Frontend Resume', role: 'Frontend' });
+  });
+  test('camelCase, one-word spellings and acronyms', () => {
+    assert.deepEqual(resumeFromFilename('SuhasFullStackResume.pdf', 'Suhas'), { name: 'Full Stack Resume', role: 'Full Stack' });
+    assert.deepEqual(resumeFromFilename('fullstack-cv.docx', ''), { name: 'Full Stack Resume', role: 'Full Stack' });
+    assert.deepEqual(resumeFromFilename('Suhas_Java_SpringBoot.pdf', 'Suhas'), { name: 'Java Spring Boot Resume', role: 'Java Spring Boot' });
+    assert.deepEqual(resumeFromFilename('QA_Automation_Resume.pdf', ''), { name: 'QA Automation Resume', role: 'QA Automation' });
+    assert.deepEqual(resumeFromFilename('ui-ux designer.pdf', ''), { name: 'UI UX Designer Resume', role: 'UI UX Designer' });
+  });
+  test('versions, years and copy numbers are noise', () => {
+    assert.deepEqual(resumeFromFilename('Data Analyst Resume v2 (1) 2026 FINAL.pdf', ''), { name: 'Data Analyst Resume', role: 'Data Analyst' });
+  });
+  test('nothing role-like left → no role, the cleaned file name, so the user is asked', () => {
+    assert.deepEqual(resumeFromFilename('Suhas_Resume.pdf', 'Suhas'), { name: 'Suhas Resume', role: null });
+    assert.deepEqual(resumeFromFilename('resume.pdf', ''), { name: 'resume', role: null });
+    assert.deepEqual(resumeFromFilename('.pdf', ''), { name: 'Résumé', role: null });
+  });
+  test('a very long name keeps the role within 120 characters', () => {
+    const r = resumeFromFilename(`${'Platform '.repeat(30)}.pdf`, '');
+    assert.ok(r.role.length <= 120);
   });
 });

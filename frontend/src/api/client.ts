@@ -34,6 +34,21 @@ export function getAdminToken(): string {
 }
 export function setAdminToken(t: string): void { localStorage.setItem(ADMIN_KEY, t); }
 
+/** A failed API call: the server's message, plus its status and machine-readable code (when
+ *  it sends one) so a page can react to a specific failure, e.g. REPEAT_SEND. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly body?: Record<string, unknown>;
+  constructor(message: string, status: number, code?: string, body?: Record<string, unknown>) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.body = body;
+  }
+}
+
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     ...(getJwt() ? { Authorization: `Bearer ${getJwt()}` } : {}),
@@ -62,11 +77,12 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
+    let body: Record<string, unknown> | undefined;
     try {
-      const body = await res.json();
-      if (body?.message) msg = body.message;
+      body = await res.json();
+      if (typeof body?.message === 'string' && body.message) msg = body.message;
     } catch { /* ignore */ }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status, typeof body?.code === 'string' ? body.code : undefined, body);
   }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
@@ -163,13 +179,17 @@ export const api = {
   composeExtract: (text: string) =>
     req<ComposeExtract>('/api/compose/extract', { method: 'POST', body: JSON.stringify({ text }) }),
   composeGenerate: (role: string, company: string, jobDetails: string) =>
-    req<{ subject: string; coverLetter: string; coldEmail: string; whatsapp?: string }>('/api/compose/generate', {
+    req<ComposeGenerated>('/api/compose/generate', {
       method: 'POST', body: JSON.stringify({ role, company, jobDetails }),
     }),
   composeSend: (body: {
     to: string; subject?: string; coldEmail: string; coverLetter: string; attachResume: boolean;
     /** A library résumé; omitted = the profile default. */
     resumeId?: string; company?: string; role?: string;
+    /** The job post this answers — fingerprinted so a re-paste is recognised. */
+    postText?: string;
+    /** The user confirmed sending to someone already emailed (else 409 REPEAT_SEND). */
+    allowRepeat?: boolean;
   }) =>
     req<{ sentTo: string; subject: string; resumeAttached: boolean; coverLetterAttached: boolean; resumeName?: string }>('/api/compose/send', {
       method: 'POST', body: JSON.stringify(body),
@@ -177,8 +197,10 @@ export const api = {
   /** Build the WhatsApp click-to-chat link (message + résumé / cover-letter links) and log it. */
   composeWhatsapp: (body: {
     phone: string; message: string; company?: string; role?: string;
-    resumeId?: string; includeResume: boolean; coverLetter?: string;
+    resumeId?: string; includeResume: boolean; coverLetter?: string; postText?: string;
   }) => req<{ url: string; phone: string; text: string }>('/api/compose/whatsapp', { method: 'POST', body: JSON.stringify(body) }),
+  /** The email / cover-letter templates in force, and the recommended ones. */
+  composeTemplates: () => req<ComposeTemplates>('/api/compose/templates'),
   history: () => req<SentMessage[]>('/api/history'),
   historyDelete: (id: string) => req<{ deleted: boolean }>(`/api/history/${id}`, { method: 'DELETE' }),
   composeRefine: (body: { coldEmail: string; coverLetter: string; instruction: string }) =>
@@ -403,6 +425,28 @@ export type ComposeExtract = {
   /** The subject line, when the post explicitly asks for one ('' otherwise). */
   subject: string; subjectRequested: boolean;
   source: 'ai' | 'rules';
+  /** Fingerprint of the post's wording ('' for a text too short to identify). */
+  postHash: string;
+  /** Earlier messages to this post, address, number or company — newest first, at most 5. */
+  earlier: EarlierContact[];
+};
+
+export type EarlierContact = {
+  id: string; channel: 'EMAIL' | 'WHATSAPP'; status: 'SENT' | 'OPENED';
+  recipient: string; company: string; roleTitle: string; createdAt: string;
+  /** The very same post was answered — not just the same company. */
+  samePost: boolean;
+};
+
+export type ComposeGenerated = {
+  subject: string; coverLetter: string; coldEmail: string; whatsapp?: string;
+  /** Claim words and numbers in the text that the profile never states — check before sending. */
+  unsupported?: string[];
+};
+
+export type ComposeTemplates = {
+  email: string; cover: string; emailIsDefault: boolean; coverIsDefault: boolean;
+  defaultEmail: string; defaultCover: string;
 };
 
 /** One message sent from Compose — the History page. */

@@ -71,10 +71,10 @@ public class WorkerController {
         if (autoEmail && postText.length() > 120 && ai.isEnabled()) {
             try {
                 String role = nz(b.get("title"));
-                Map<String, String> docs = compose.generate(role, "", postText);
-                String subject = nz(docs.get("subject"));
+                Map<String, Object> docs = compose.generate(role, "", postText);
+                String subject = nz((String) docs.get("subject"));
                 if (subject.isBlank()) subject = "Application — " + nz(profiles.get().getFullName());
-                compose.send(email, subject, docs.get("coldEmail"), docs.get("coverLetter"), true);
+                compose.send(email, subject, (String) docs.get("coldEmail"), (String) docs.get("coverLetter"), true);
                 sent = true;
                 agent.recordEvent(u, uuid(b.get("runId")), null, b.get("portal"), "email_sent",
                         "Auto-emailed: " + email, null, b.get("url"), role);

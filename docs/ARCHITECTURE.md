@@ -76,8 +76,10 @@ once meant changing a model left the panel naming the old one.
 
 | File | Owns |
 |---|---|
-| `service/mail/ComposeExtractor.java` | Pure rules that read a pasted post: emails, a REQUESTED subject, phone numbers, labelled role/company, phone normalisation |
-| `service/mail/ComposeService.java` | `extract` (rules, then one fast AI call), `generate` (email + cover + WhatsApp text in one call), `send`, `whatsapp` |
+| `service/mail/ComposeExtractor.java` | Pure rules that read a pasted post: emails, a REQUESTED subject, phone numbers, labelled role/company, phone normalisation, and `fingerprint` — the post's wording hashed with chat clocks/view counts/case/spacing removed |
+| `service/mail/ComposeService.java` | `extract` (rules, then one fast AI call, plus the earlier contacts for this post/recipient), `generate` (email + cover + WhatsApp text in one call; the signature is built here, not by the model; `unsupported` lists claims the profile doesn't make), `send` (repeat guard), `whatsapp`, `templates`. `DEFAULT_EMAIL` / `DEFAULT_COVER` are the recommended templates |
+| `service/mail/RepeatSendException.java` | 409 `code: REPEAT_SEND` — an email already went to this address or answered this post |
+| `frontend/src/pages/ComposePage.tsx` | One column in work order: post → details → Email \| Cover letter tabs → résumé + Send → WhatsApp → templates. Reads on paste (or a 0.9 s typing pause) and writes once per post with no button |
 | `service/mail/SentMessageService.java` + `sent_message` | The History page. Every send that reaches the mail server is recorded — failures too |
 | `service/mail/ShareLinkService.java` + `shared_doc` | Résumé / cover-letter links a WhatsApp message carries |
 | `web/PublicDocController.java` | `GET /api/public/doc/{token}` — the ONLY unauthenticated document route |
@@ -89,6 +91,21 @@ once meant changing a model left the panel naming the old one.
   is literally in the pasted post (`ComposeExtractor.appearsIn` / the rules' own matches); a
   company only if it is in the post or the email's domain. A subject the post asks for outranks
   the AI's, and a field the user typed is never overwritten by a later paste (`lib/outreach.ts`).
+- **A repeat send is refused by the server, not the page (V41).** `send` looks up an earlier
+  delivered EMAIL to the same address or with the same post fingerprint and throws
+  `RepeatSendException` before the mail server is touched; the page shows what went out and
+  only a "Send again anyway" click sets `allowRepeat`. The page's own History check is a hint,
+  never the guard — it once lost track after the post was cleared and re-pasted, and the same
+  application went out twice. The worker's 5-arg `send` keeps its own ledger and skips this.
+- **A post already answered is not written again on its own.** `extract` returns `earlier`
+  (`samePost` when the fingerprint matches); the page skips the automatic AI call for it and
+  offers "Write it anyway".
+- **The résumé is suggested, never chosen.** `lib/outreach.suggestResumeFor` scores role tag,
+  name and role family (frontend/backend/data/…) against the title AND the post body and gives
+  a reason; Send stays disabled until the user picks.
+- **Templates: blank means recommended.** A saved template identical to the recommended one is
+  stored as blank, so improvements to `DEFAULT_*` reach it. V41 moved every saved template to
+  `profile.*_template_prev` and cleared it (the owner asked for the new ones).
 - **A history row never fails a send.** `SentMessageService.record` swallows its own errors and
   is not `@Transactional` — a delivered email reported as an error gets retried, i.e. sent twice.
 - **WhatsApp is click-to-chat, not automation.** `wa.me` opens WhatsApp with the text filled
@@ -184,8 +201,8 @@ Public pages: `pages/HomePage.tsx` (`/` signed out on the web, `/welcome` always
 | `lib/companyDomain.ts` | A job URL → the employer's domain, or null for job boards / ATS hosts |
 | `components/CompanyLogo.tsx` | Logo by domain → by company name → initial. Never by job title |
 | `components/GoogleButton.tsx` | Google Identity Services button; hands the ID token to `/api/auth/google` |
-| `lib/outreach.ts` | Résumé suggestion by role, which pasted values may fill a field, "already contacted" |
-| `components/ResumeLibrary.tsx` | Profile → Résumé: upload with a role, default, view, delete — same rows as Documents → Resumes |
+| `lib/outreach.ts` | Résumé suggestion (title + post, with a reason), role from a résumé's file name, which pasted values may fill a field, "already contacted" |
+| `components/ResumeLibrary.tsx` | Profile → Résumé: upload one or many — name and role read from each file name (`lib/outreach.resumeFromFilename`: "Suhas_FullStack_Resume.pdf" → "Full Stack Resume" / "Full Stack"); default, view, delete — same rows as Documents → Resumes |
 | `pages/HistoryPage.tsx` | Documents → History (`/history`) |
 | `pages/ProfilePage.tsx` | Autosaves 1.2 s after the last edit (dirty keys only, overlaid on the server copy); the manual save sits under the section menu |
 

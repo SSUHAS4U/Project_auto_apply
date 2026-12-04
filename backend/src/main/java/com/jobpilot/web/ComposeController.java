@@ -22,7 +22,7 @@ public class ComposeController {
 
     /** Generate cover letter + cold email from free-form job details. */
     @PostMapping("/generate")
-    public Map<String, String> generate(@RequestBody Map<String, String> body) {
+    public Map<String, Object> generate(@RequestBody Map<String, String> body) {
         return compose.generate(body.get("role"), body.get("company"), body.get("jobDetails"));
     }
 
@@ -59,7 +59,15 @@ public class ComposeController {
                 Boolean.TRUE.equals(body.get("attachResume")),
                 uuid(body.get("resumeId")),
                 (String) body.get("company"),
-                (String) body.get("role"));
+                (String) body.get("role"),
+                (String) body.get("postText"),
+                Boolean.TRUE.equals(body.get("allowRepeat")));
+    }
+
+    /** The email and cover-letter templates in force, and the recommended ones. */
+    @GetMapping("/templates")
+    public Map<String, Object> templates() {
+        return compose.templates();
     }
 
     /** Prepare a WhatsApp click-to-chat link carrying the message + résumé/cover-letter links. */
@@ -73,7 +81,8 @@ public class ComposeController {
                 uuid(body.get("resumeId")),
                 Boolean.TRUE.equals(body.get("includeResume")),
                 (String) body.get("coverLetter"),
-                publicBase(req));
+                publicBase(req),
+                (String) body.get("postText"));
     }
 
     /**

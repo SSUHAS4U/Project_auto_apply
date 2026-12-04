@@ -54,6 +54,55 @@ public class SentMessageService {
         return repo.findByUserIdOrderByCreatedAtDesc(UserContext.require(), PageRequest.of(0, MAX_LIST));
     }
 
+    /**
+     * Earlier messages that went to the same place: the same post (by fingerprint), the same
+     * email address, the same phone (last 10 digits), or the same company by name. Failed sends
+     * don't count — nothing reached anyone. Newest first. Read on the server, so it doesn't
+     * depend on what History a page happened to have loaded.
+     */
+    public List<SentMessage> earlier(String postHash, String email, String phone, String company) {
+        String mail = email == null ? "" : email.strip().toLowerCase(java.util.Locale.ROOT);
+        String digits = phone == null ? "" : phone.replaceAll("\\D", "");
+        String tail = digits.length() >= 10 ? digits.substring(digits.length() - 10) : "";
+        String co = normCompany(company);
+        return list().stream().filter(m -> {
+            if (SentMessage.FAILED.equals(m.getStatus())) return false;
+            if (postHash != null && postHash.equals(m.getPostHash())) return true;
+            String rec = m.getRecipient() == null ? "" : m.getRecipient().strip().toLowerCase(java.util.Locale.ROOT);
+            if (!mail.isEmpty() && rec.equals(mail)) return true;
+            if (!tail.isEmpty() && rec.replaceAll("\\D", "").endsWith(tail)) return true;
+            return co.length() >= 3 && co.equals(normCompany(m.getCompany()));
+        }).toList();
+    }
+
+    /**
+     * The send this one would repeat: an email that already went to this address, or to this
+     * same post. Only a delivered EMAIL counts — a WhatsApp chat that was opened may never have
+     * been sent. Null when there is none.
+     */
+    public SentMessage repeatOf(String postHash, String recipient) {
+        UUID user = UserContext.require();
+        if (recipient != null && !recipient.isBlank()) {
+            for (SentMessage m : repo.findByUserIdAndChannelAndRecipientIgnoreCaseOrderByCreatedAtDesc(user, SentMessage.EMAIL, recipient.strip())) {
+                if (SentMessage.SENT.equals(m.getStatus())) return m;
+            }
+        }
+        if (postHash != null) {
+            for (SentMessage m : repo.findByUserIdAndPostHashOrderByCreatedAtDesc(user, postHash)) {
+                if (SentMessage.EMAIL.equals(m.getChannel()) && SentMessage.SENT.equals(m.getStatus())) return m;
+            }
+        }
+        return null;
+    }
+
+    /** Company names compared without suffixes, case or punctuation — "Acme Pvt. Ltd." = "ACME". */
+    static String normCompany(String s) {
+        if (s == null) return "";
+        return s.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("\\b(pvt|private|ltd|limited|llp|inc|technologies|technology|solutions|india)\\b", "")
+                .replaceAll("[^a-z0-9]", "");
+    }
+
     @Transactional
     public void delete(UUID id) {
         repo.delete(repo.findByIdAndUserId(id, UserContext.require())

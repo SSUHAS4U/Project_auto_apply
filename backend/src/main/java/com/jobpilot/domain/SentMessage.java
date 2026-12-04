@@ -71,6 +71,11 @@ public class SentMessage {
     @Column(columnDefinition = "text")
     private String error;
 
+    /** {@code ComposeExtractor.fingerprint} of the job post this answered — how a post pasted
+     *  again is recognised. Null when no post was pasted. V41. */
+    @Column(name = "post_hash", length = 64)
+    private String postHash;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 }

@@ -10,5 +10,7 @@ import java.util.UUID;
 
 public interface SentMessageRepository extends JpaRepository<SentMessage, UUID> {
     List<SentMessage> findByUserIdOrderByCreatedAtDesc(UUID userId, Pageable page);
+    List<SentMessage> findByUserIdAndPostHashOrderByCreatedAtDesc(UUID userId, String postHash);
+    List<SentMessage> findByUserIdAndChannelAndRecipientIgnoreCaseOrderByCreatedAtDesc(UUID userId, String channel, String recipient);
     Optional<SentMessage> findByIdAndUserId(UUID id, UUID userId);
 }

@@ -254,4 +254,33 @@ public final class ComposeExtractor {
         String h = haystack.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
         return !n.isEmpty() && h.contains(n);
     }
+
+    // ---- the same post, pasted again ---------------------------------------------------------
+
+    /** A chat client's clock ("14:01", "2:05 pm") — added by WhatsApp/Telegram, not the poster. */
+    private static final Pattern CLOCK = Pattern.compile("\\b\\d{1,2}:\\d{2}(?:\\s?[ap]\\.?m\\.?)?\\b", Pattern.CASE_INSENSITIVE);
+    /** A bare number of up to 4 digits — a view count or a message counter, never a contact. */
+    private static final Pattern SHORT_NUMBER = Pattern.compile("(?<![\\w@.])\\d{1,4}(?![\\w@])");
+
+    /**
+     * A fingerprint of the post's wording: two pastes of the same post give the same value even
+     * when one was copied with the chat's timestamp or view count, or with different spacing,
+     * line breaks, bullets or letter case. Returns null for a text too short to identify a post.
+     * SHA-256 hex, so the stored value says nothing about the post itself.
+     */
+    public static String fingerprint(String text) {
+        if (text == null) return null;
+        String t = text.toLowerCase(Locale.ROOT);
+        t = CLOCK.matcher(t).replaceAll(" ");
+        t = SHORT_NUMBER.matcher(t).replaceAll(" ");
+        t = t.replaceAll("[^\\p{L}\\p{N}@]+", " ").strip();
+        if (t.length() < 40) return null;
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(t.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(h);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is missing from this JVM", e);
+        }
+    }
 }
